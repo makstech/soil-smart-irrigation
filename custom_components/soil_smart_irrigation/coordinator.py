@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import logging
 from typing import Any
 
@@ -19,31 +19,52 @@ from homeassistant.util import dt as dt_util
 from .const import (
     CONF_AREA_M2,
     CONF_CROP_COEFFICIENT,
+    CONF_CROP_PRESET,
     CONF_DOSING_TYPE,
     CONF_EFFICIENCY,
     CONF_ET0_SENSOR,
     CONF_ET_SOURCE,
     CONF_ET_TRIGGER_MM,
     CONF_FLOW_LPM,
+    CONF_KC_CLIMATE_ADJUST,
+    CONF_KC_END,
+    CONF_KC_INI,
+    CONF_KC_MID,
+    CONF_L_DEV,
+    CONF_L_INI,
+    CONF_L_LATE,
+    CONF_L_MID,
     CONF_MIN_INTERVAL_DAYS,
     CONF_MODE,
     CONF_MOISTURE_LOW,
     CONF_MOISTURE_TARGET,
     CONF_LITERS_PER_PLANT,
     CONF_PLANT_COUNT,
+    CONF_PLANT_HEIGHT_M,
+    CONF_PLANTING_DATE,
     CONF_RAIN_EFFECTIVENESS,
     CONF_RAIN_INTERCEPTION_MM,
     CONF_RAIN_SENSOR,
     CONF_RAIN_SKIP_MM,
     CONF_SOIL_SENSOR,
     CONF_TARGET_MM,
+    CROP_KC_TABLE,
+    CROP_STATIC,
     DEFAULT_CROP_COEFFICIENT,
     DEFAULT_EFFICIENCY,
     DEFAULT_ET_SOURCE,
     DEFAULT_ET_TRIGGER_MM,
+    DEFAULT_KC_END,
+    DEFAULT_KC_INI,
+    DEFAULT_KC_MID,
+    DEFAULT_L_DEV,
+    DEFAULT_L_INI,
+    DEFAULT_L_LATE,
+    DEFAULT_L_MID,
     DEFAULT_MIN_INTERVAL_DAYS,
     DEFAULT_MOISTURE_LOW,
     DEFAULT_MOISTURE_TARGET,
+    DEFAULT_PLANT_HEIGHT_M,
     DEFAULT_RAIN_EFFECTIVENESS,
     DEFAULT_RAIN_INTERCEPTION_MM,
     DEFAULT_RAIN_SKIP_MM,
@@ -83,7 +104,9 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._last_calc: datetime | None = None
         self._et0: float | None = None
         self._et0_series: dict[datetime, float] = {}
-        self._et0_series_at: datetime | None = None
+        self._rh_series: dict[datetime, float] = {}
+        self._wind_series: dict[datetime, float] = {}
+        self._open_meteo_at: datetime | None = None
         # Daily interception window: gross rain seen today and how much of the
         # resulting effective rain has already been credited to the deficit.
         self._rain_day: str | None = None
@@ -146,9 +169,10 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         mode = self.opt(CONF_MODE, MODE_SENSOR)
         moisture = self._num(self.opt(CONF_SOIL_SENSOR))
 
+        kc: float | None = None
         et_covered = True
         if mode in (MODE_ET, MODE_HYBRID):
-            kc = float(self.opt(CONF_CROP_COEFFICIENT, DEFAULT_CROP_COEFFICIENT))
+            kc = await self._current_kc(now)
             accrued, et_covered = await self._async_et0_accrued(self._last_calc or now, now)
             self._deficit_mm += kc * accrued
             rain = self._num(self.opt(CONF_RAIN_SENSOR))
@@ -192,6 +216,8 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "deficit_mm": round(self._deficit_mm, 2),
             "moisture": moisture,
             "et0": self._et0,
+            "kc": round(kc, 3) if kc is not None else None,
+            "days_since_planted": self._days_since_planted(now),
             "interval_ok": interval_ok,
             "rain_skipped": rain_skip,
             "last_watered": _iso(self._last_watered),
@@ -214,35 +240,34 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 return 0.0, True
             return et0 * (end - start).total_seconds() / 86400, True
 
-        await self._async_refresh_et0_series(end)
+        await self._async_refresh_open_meteo(end)
         if not self._et0_series:
             self._et0 = None
             return 0.0, False
         self._et0 = round(self._et0_between(end - timedelta(days=1), end), 2)
         return self._et0_between(start, end), True
 
-    async def _async_refresh_et0_series(self, now: datetime) -> None:
-        if (
-            self._et0_series
-            and self._et0_series_at
-            and now - self._et0_series_at < timedelta(hours=1)
-        ):
+    async def _async_refresh_open_meteo(self, now: datetime) -> None:
+        if self._open_meteo_at and now - self._open_meteo_at < timedelta(hours=1):
             return
         try:
-            series = await self._fetch_open_meteo_hourly()
+            et0, rh, wind = await self._fetch_open_meteo()
         except (TimeoutError, aiohttp.ClientError, ValueError, KeyError, IndexError) as err:
-            _LOGGER.debug("Open-Meteo hourly ET0 fetch failed: %s", err)
+            _LOGGER.debug("Open-Meteo hourly fetch failed: %s", err)
             return
-        if series:
-            self._et0_series = series
-            self._et0_series_at = now
+        if et0:
+            self._et0_series, self._rh_series, self._wind_series = et0, rh, wind
+            self._open_meteo_at = now
 
-    async def _fetch_open_meteo_hourly(self) -> dict[datetime, float]:
+    async def _fetch_open_meteo(
+        self,
+    ) -> tuple[dict[datetime, float], dict[datetime, float], dict[datetime, float]]:
         session = async_get_clientsession(self.hass)
         params = {
             "latitude": self.hass.config.latitude,
             "longitude": self.hass.config.longitude,
-            "hourly": "et0_fao_evapotranspiration",
+            "hourly": "et0_fao_evapotranspiration,relative_humidity_2m,wind_speed_10m",
+            "wind_speed_unit": "ms",
             "past_days": 2,
             "forecast_days": 2,
         }
@@ -251,19 +276,24 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             payload = await response.json()
         hourly = payload.get("hourly") or {}
         times = hourly.get("time") or []
-        values = hourly.get("et0_fao_evapotranspiration") or []
+        et0_vals = hourly.get("et0_fao_evapotranspiration") or []
+        rh_vals = hourly.get("relative_humidity_2m") or []
+        wind_vals = hourly.get("wind_speed_10m") or []
         offset = timedelta(seconds=payload.get("utc_offset_seconds", 0))
-        series: dict[datetime, float] = {}
-        for stamp, value in zip(times, values):
-            if value is None:
-                continue
-            # Open-Meteo reports et0 as a preceding-hour sum: the value at T covers
-            # [T-1h, T], so key it to that hour's start.
-            hour = (datetime.fromisoformat(stamp) - offset).replace(
-                tzinfo=timezone.utc
-            ) - timedelta(hours=1)
-            series[hour] = float(value)
-        return series
+        et0: dict[datetime, float] = {}
+        rh: dict[datetime, float] = {}
+        wind: dict[datetime, float] = {}
+        for i, stamp in enumerate(times):
+            at = (datetime.fromisoformat(stamp) - offset).replace(tzinfo=timezone.utc)
+            # et0 is a preceding-hour sum (value at T covers [T-1h, T]); humidity and
+            # wind are instantaneous at T.
+            if i < len(et0_vals) and et0_vals[i] is not None:
+                et0[at - timedelta(hours=1)] = float(et0_vals[i])
+            if i < len(rh_vals) and rh_vals[i] is not None:
+                rh[at] = float(rh_vals[i])
+            if i < len(wind_vals) and wind_vals[i] is not None:
+                wind[at] = float(wind_vals[i])
+        return et0, rh, wind
 
     def _et0_between(self, start: datetime, end: datetime) -> float:
         """Integrate the hourly ET0 series over [start, end], in mm."""
@@ -277,6 +307,66 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if overlap > 0:
                 total += et0 * overlap / 3600
         return total
+
+    async def _current_kc(self, now: datetime) -> float:
+        crop = self.opt(CONF_CROP_PRESET, CROP_STATIC)
+        flat = float(self.opt(CONF_CROP_COEFFICIENT, DEFAULT_CROP_COEFFICIENT))
+        if crop == CROP_STATIC:
+            return flat
+        planting = _parse_date(self.opt(CONF_PLANTING_DATE))
+        if planting is None:
+            return flat
+        spec = CROP_KC_TABLE.get(crop)
+        if spec is not None:
+            kc_ini, kc_mid, kc_end = spec["kc"]
+            l_ini, l_dev, l_mid, l_late = spec["l"]
+            height = spec["h"]
+        else:
+            kc_ini = float(self.opt(CONF_KC_INI, DEFAULT_KC_INI))
+            kc_mid = float(self.opt(CONF_KC_MID, DEFAULT_KC_MID))
+            kc_end = float(self.opt(CONF_KC_END, DEFAULT_KC_END))
+            l_ini = float(self.opt(CONF_L_INI, DEFAULT_L_INI))
+            l_dev = float(self.opt(CONF_L_DEV, DEFAULT_L_DEV))
+            l_mid = float(self.opt(CONF_L_MID, DEFAULT_L_MID))
+            l_late = float(self.opt(CONF_L_LATE, DEFAULT_L_LATE))
+            height = float(self.opt(CONF_PLANT_HEIGHT_M, DEFAULT_PLANT_HEIGHT_M))
+        if self.opt(CONF_KC_CLIMATE_ADJUST, False):
+            rhmin, u2 = await self._async_climate_inputs(now)
+            if rhmin is not None and u2 is not None:
+                # FAO-56 Eq. 62/65: nudge mid/end Kc for local wind and humidity.
+                adjust = (0.04 * (u2 - 2) - 0.004 * (rhmin - 45)) * (
+                    min(10.0, max(0.1, height)) / 3
+                ) ** 0.3
+                kc_mid += adjust
+                if kc_end > 0.45:
+                    kc_end += adjust
+        day = (dt_util.as_local(now).date() - planting).days + 1
+        return growth_stage_kc(day, l_ini, l_dev, l_mid, l_late, kc_ini, kc_mid, kc_end)
+
+    async def _async_climate_inputs(
+        self, now: datetime
+    ) -> tuple[float | None, float | None]:
+        """Mean daily-minimum humidity (%) and mean 2 m wind (m/s) from Open-Meteo."""
+        await self._async_refresh_open_meteo(now)
+        winds = self._wind_series.values()
+        if not self._rh_series or not winds:
+            return None, None
+        # The series holds whole UTC days, so each one spans a full daily cycle.
+        lows: dict[date, float] = {}
+        for hour, value in self._rh_series.items():
+            lows[hour.date()] = min(value, lows.get(hour.date(), value))
+        rhmin = min(80.0, max(20.0, sum(lows.values()) / len(lows)))
+        # 10 m -> 2 m via the FAO-56 wind profile factor (0.748).
+        u2 = min(6.0, max(1.0, sum(winds) / len(winds) * 0.748))
+        return rhmin, u2
+
+    def _days_since_planted(self, now: datetime) -> int | None:
+        if self.opt(CONF_CROP_PRESET, CROP_STATIC) == CROP_STATIC:
+            return None
+        planting = _parse_date(self.opt(CONF_PLANTING_DATE))
+        if planting is None:
+            return None
+        return max(0, (dt_util.as_local(now).date() - planting).days)
 
     def _credit_rain(self, now: datetime, delta: float) -> None:
         """Credit new rainfall against the deficit, per calendar day.
@@ -351,5 +441,34 @@ def _parse(value: str | None) -> datetime | None:
     return dt_util.parse_datetime(value) if value else None
 
 
+def _parse_date(value: str | None) -> date | None:
+    return dt_util.parse_date(value) if value else None
+
+
 def _iso(value: datetime | None) -> str | None:
     return value.isoformat() if value else None
+
+
+def growth_stage_kc(
+    day: float,
+    l_ini: float,
+    l_dev: float,
+    l_mid: float,
+    l_late: float,
+    kc_ini: float,
+    kc_mid: float,
+    kc_end: float,
+) -> float:
+    """FAO-56 single crop coefficient across the four growth stages (Eq. 66)."""
+    day = max(1.0, day)
+    dev_end = l_ini + l_dev
+    mid_end = dev_end + l_mid
+    if day <= l_ini:
+        return kc_ini
+    if day <= dev_end:
+        return kc_ini + (day - l_ini) / l_dev * (kc_mid - kc_ini) if l_dev else kc_mid
+    if day <= mid_end:
+        return kc_mid
+    if day <= mid_end + l_late:
+        return kc_mid + (day - mid_end) / l_late * (kc_end - kc_mid) if l_late else kc_end
+    return kc_end
