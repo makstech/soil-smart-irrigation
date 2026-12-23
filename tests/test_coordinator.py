@@ -138,6 +138,19 @@ async def test_last_calc_holds_when_et0_uncovered(hass, aioclient_mock):
     assert c._last_calc == anchor  # clock held so the gap recovers on the next fetch
     assert c._deficit_mm == 0
 
+    c._et0_series = {anchor - timedelta(hours=1): 0.5}  # ran out during an outage
+    await c._async_update_data()
+    assert c._last_calc == anchor
+
+
+async def test_failed_fetch_tried_once_per_update(hass, aioclient_mock):
+    aioclient_mock.get(OPEN_METEO_URL, exc=TimeoutError)
+    c = _coord(
+        hass, mode="et", crop_preset="tomato", planting_date="2026-05-01", kc_climate_adjust=True
+    )
+    await c._async_update_data()
+    assert aioclient_mock.call_count == 1
+
 
 def test_growth_stage_kc_curve():
     args = (10, 10, 10, 10, 0.5, 1.2, 0.7)  # L=10 each; Kc 0.5 -> 1.2 -> 0.7
@@ -173,3 +186,15 @@ async def test_climate_inputs(hass):
     rhmin, u2 = await c._async_climate_inputs(now)
     assert rhmin == 40  # mean of the daily lows, not the lowest hour
     assert u2 == pytest.approx(3.0 * 0.748)  # 10 m -> 2 m
+
+
+async def test_climate_adjust_keeps_kc_nonnegative(hass):
+    now = dt_util.utcnow()
+    planted = (dt_util.as_local(now).date() - timedelta(days=60)).isoformat()  # mid-season
+    c = _coord(
+        hass, crop_preset="custom", planting_date=planted, kc_mid=0, kc_climate_adjust=True
+    )
+    c._open_meteo_at = now  # fresh -> no network fetch
+    c._rh_series = {now: 80.0}
+    c._wind_series = {now: 1.0}
+    assert await c._current_kc(now) == 0

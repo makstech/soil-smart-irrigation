@@ -21,7 +21,7 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
-from .const import CONF_CROP_PRESET, CROP_STATIC
+from .const import CROP_STATIC
 from .coordinator import SoilConfigEntry, SoilIrrigationCoordinator
 from .entity import SoilZoneEntity
 
@@ -91,7 +91,7 @@ _GROWTH_KEYS = {"kc", "days_since_planted"}
 def _applicable(
     coordinator: SoilIrrigationCoordinator,
 ) -> tuple[SoilSensorDescription, ...]:
-    growth = coordinator.opt(CONF_CROP_PRESET, CROP_STATIC) != CROP_STATIC
+    growth = coordinator.crop != CROP_STATIC
     return tuple(d for d in DESCRIPTIONS if growth or d.key not in _GROWTH_KEYS)
 
 

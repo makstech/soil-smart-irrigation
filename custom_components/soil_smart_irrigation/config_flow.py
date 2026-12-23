@@ -248,6 +248,8 @@ def _resolve(shape: dict[str, Any], user_input: dict[str, Any], imperial: bool) 
     flat.update(flat.pop(ADVANCED, None) or {})
     base = zone_defaults(shape[CONF_MODE], shape[CONF_DOSING_TYPE], shape[CONF_PLANT_TYPE])
     picks = {k: v for k, v in shape.items() if k != CONF_NAME}
+    if not _offers_crop(shape[CONF_MODE], shape[CONF_PLANT_TYPE]):
+        picks[CONF_CROP_PRESET] = None  # masks a crop left in entry.data
     return {**base, **picks, **to_metric(flat, imperial)}
 
 

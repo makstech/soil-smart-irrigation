@@ -107,6 +107,7 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._rh_series: dict[datetime, float] = {}
         self._wind_series: dict[datetime, float] = {}
         self._open_meteo_at: datetime | None = None
+        self._open_meteo_tried: datetime | None = None
         # Daily interception window: gross rain seen today and how much of the
         # resulting effective rain has already been credited to the deficit.
         self._rain_day: str | None = None
@@ -118,6 +119,10 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
     def opt(self, key: str, default: Any = None) -> Any:
         return self.entry.options.get(key, self.entry.data.get(key, default))
+
+    @property
+    def crop(self) -> str:
+        return self.opt(CONF_CROP_PRESET) or CROP_STATIC
 
     async def async_load_state(self) -> None:
         data = await self._store.async_load() or {}
@@ -230,8 +235,9 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     ) -> tuple[float, bool]:
         """ET0 (mm) over [start, end] and whether the interval was covered.
 
-        Uncovered (the automatic series failed to load) means the caller must not
-        advance its clock, or the missed hours are lost once the fetch recovers.
+        Uncovered (the automatic series is missing or ends too early) means the
+        caller must not advance its clock, or the missed hours are lost once the
+        fetch recovers.
         """
         if self.opt(CONF_ET_SOURCE, DEFAULT_ET_SOURCE) == ET_SOURCE_SENSOR:
             et0 = self._num(self.opt(CONF_ET0_SENSOR))
@@ -241,7 +247,7 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return et0 * (end - start).total_seconds() / 86400, True
 
         await self._async_refresh_open_meteo(end)
-        if not self._et0_series:
+        if not self._et0_series or max(self._et0_series) + timedelta(hours=1) < end:
             self._et0 = None
             return 0.0, False
         self._et0 = round(self._et0_between(end - timedelta(days=1), end), 2)
@@ -250,6 +256,9 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     async def _async_refresh_open_meteo(self, now: datetime) -> None:
         if self._open_meteo_at and now - self._open_meteo_at < timedelta(hours=1):
             return
+        if self._open_meteo_tried == now:  # already failed during this update
+            return
+        self._open_meteo_tried = now
         try:
             et0, rh, wind = await self._fetch_open_meteo()
         except (TimeoutError, aiohttp.ClientError, ValueError, KeyError, IndexError) as err:
@@ -309,7 +318,7 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return total
 
     async def _current_kc(self, now: datetime) -> float:
-        crop = self.opt(CONF_CROP_PRESET, CROP_STATIC)
+        crop = self.crop
         flat = float(self.opt(CONF_CROP_COEFFICIENT, DEFAULT_CROP_COEFFICIENT))
         if crop == CROP_STATIC:
             return flat
@@ -337,7 +346,7 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 adjust = (0.04 * (u2 - 2) - 0.004 * (rhmin - 45)) * (
                     min(10.0, max(0.1, height)) / 3
                 ) ** 0.3
-                kc_mid += adjust
+                kc_mid = max(0.0, kc_mid + adjust)
                 if kc_end > 0.45:
                     kc_end += adjust
         day = (dt_util.as_local(now).date() - planting).days + 1
@@ -361,7 +370,7 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return rhmin, u2
 
     def _days_since_planted(self, now: datetime) -> int | None:
-        if self.opt(CONF_CROP_PRESET, CROP_STATIC) == CROP_STATIC:
+        if self.crop == CROP_STATIC:
             return None
         planting = _parse_date(self.opt(CONF_PLANTING_DATE))
         if planting is None:

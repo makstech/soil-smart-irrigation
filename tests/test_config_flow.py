@@ -3,8 +3,10 @@
 import pytest
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import FlowResultType
+from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.soil_smart_irrigation.const import DOMAIN
+from custom_components.soil_smart_irrigation.coordinator import SoilIrrigationCoordinator
 
 
 async def _advance(hass, flow_id, user_input):
@@ -53,3 +55,17 @@ async def test_static_flow_skips_growth(hass):
         hass, start["flow_id"], {"crop_preset": "static", "flow_lpm": 10, "advanced": {}}
     )
     assert done["type"] == FlowResultType.CREATE_ENTRY  # static crop -> no growth step
+
+
+async def test_switching_to_lawn_drops_the_crop(hass):
+    entry = MockConfigEntry(
+        domain=DOMAIN, version=2, data={"crop_preset": "tomato", "planting_date": "2026-05-01"}
+    )
+    entry.add_to_hass(hass)
+    options = hass.config_entries.options
+    flow_id = (await options.async_init(entry.entry_id))["flow_id"]
+    await options.async_configure(
+        flow_id, {"plant_type": "lawn", "mode": "et", "dosing_type": "volume"}
+    )
+    await options.async_configure(flow_id, {"flow_lpm": 10, "advanced": {}})
+    assert SoilIrrigationCoordinator(hass, entry).crop == "static"
