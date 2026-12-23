@@ -69,3 +69,17 @@ async def test_switching_to_lawn_drops_the_crop(hass):
     )
     await options.async_configure(flow_id, {"flow_lpm": 10, "advanced": {}})
     assert SoilIrrigationCoordinator(hass, entry).crop == "static"
+
+
+async def test_switching_et0_source_resets_the_climate_default(hass):
+    data = {"crop_preset": "tomato", "et_source": "auto", "kc_climate_adjust": True}
+    entry = MockConfigEntry(domain=DOMAIN, version=2, data=data)
+    entry.add_to_hass(hass)
+    options = hass.config_entries.options
+    flow_id = (await options.async_init(entry.entry_id))["flow_id"]
+    await options.async_configure(
+        flow_id, {"plant_type": "vegetables", "mode": "et", "dosing_type": "volume"}
+    )
+    await options.async_configure(flow_id, {"flow_lpm": 10, "advanced": {"et_source": "sensor"}})
+    done = await options.async_configure(flow_id, {"planting_date": "2026-05-01"})
+    assert done["data"]["kc_climate_adjust"] is False

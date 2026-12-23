@@ -159,13 +159,12 @@ class SoilIrrigationCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
 
     async def async_mark_watered(self) -> None:
-        self._deficit_mm = 0.0
         self._last_watered = dt_util.utcnow()
-        await self._async_save()
-        await self.async_request_refresh()
+        await self.async_reset_deficit()
 
     async def async_reset_deficit(self) -> None:
         self._deficit_mm = 0.0
+        self._last_calc = dt_util.utcnow()  # drop ET0 still pending from an outage
         await self._async_save()
         await self.async_request_refresh()
 

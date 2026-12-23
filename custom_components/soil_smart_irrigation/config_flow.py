@@ -352,4 +352,6 @@ class SoilOptionsFlow(OptionsFlow):
             return self.async_create_entry(data=self._data)
         stored = {**self.config_entry.data, **self.config_entry.options}
         fresh = {k: self._data[k] for k in (CONF_CROP_PRESET, CONF_ET_SOURCE)}
+        if stored.get(CONF_ET_SOURCE) != fresh[CONF_ET_SOURCE]:
+            stored.pop(CONF_KC_CLIMATE_ADJUST, None)  # its default follows the source
         return self.async_show_form(step_id="growth", data_schema=growth_schema({**stored, **fresh}))

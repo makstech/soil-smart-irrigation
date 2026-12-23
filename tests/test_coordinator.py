@@ -1,6 +1,7 @@
 """Water-need calculation."""
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 from homeassistant.util import dt as dt_util
@@ -141,6 +142,15 @@ async def test_last_calc_holds_when_et0_uncovered(hass, aioclient_mock):
     c._et0_series = {anchor - timedelta(hours=1): 0.5}  # ran out during an outage
     await c._async_update_data()
     assert c._last_calc == anchor
+
+
+@pytest.mark.parametrize("clear", ["async_mark_watered", "async_reset_deficit"])
+async def test_clearing_the_deficit_drops_pending_et0(hass, clear):
+    c = _coord(hass)
+    c._last_calc = anchor = dt_util.utcnow() - timedelta(hours=3)
+    with patch.object(c, "async_request_refresh"):
+        await getattr(c, clear)()
+    assert c._last_calc > anchor
 
 
 async def test_failed_fetch_tried_once_per_update(hass, aioclient_mock):
