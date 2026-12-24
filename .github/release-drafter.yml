@@ -1,33 +1,39 @@
 name-template: 'v$RESOLVED_VERSION'
 tag-template: 'v$RESOLVED_VERSION'
 filter-by-commitish: true
-categories:
-  - title: 'Features'
-    labels:
-      - 'feat'
-      - 'enhancement'
-  - title: 'Bug Fixes'
-    labels:
-      - 'fix'
-      - 'bug'
-  - title: 'Maintenance'
-    labels:
-      - 'chore'
-      - 'ci'
-      - 'documentation'
-change-template: '- $TITLE @$AUTHOR (#$NUMBER)'
+change-template: '- $CHANGE_TITLE $CHANGE_AUTHORS ($CHANGE_REFERENCE)'
 template: |
   ## Changes
 
   $CHANGES
-version-resolver:
-  major:
-    labels:
-      - 'semver:major'
-  minor:
-    labels:
-      - 'semver:minor'
-  patch:
-    labels:
-      - 'semver:patch'
-  default: patch
+categories:
+  - title: 'Features'
+    when:
+      labels:
+        - 'feat'
+        - 'enhancement'
+  - title: 'Bug Fixes'
+    when:
+      labels:
+        - 'fix'
+        - 'bug'
+  - title: 'Maintenance'
+    when:
+      labels:
+        - 'chore'
+        - 'ci'
+        - 'documentation'
+  - type: 'version-resolver'
+    semver-increment: 'major'
+    when:
+      label: 'semver:major'
+  - type: 'version-resolver'
+    semver-increment: 'minor'
+    when:
+      label: 'semver:minor'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
+    when:
+      label: 'semver:patch'
+  - type: 'version-resolver'
+    semver-increment: 'patch'
