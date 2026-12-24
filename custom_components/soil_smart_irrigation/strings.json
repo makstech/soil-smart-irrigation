@@ -1,5 +1,8 @@
 {
   "config": {
+    "error": {
+      "crop_required": "Pick a crop, or Static to keep one Kc all season."
+    },
     "step": {
       "user": {
         "title": "Add a zone",
@@ -20,6 +23,7 @@
         "title": "Zone settings",
         "description": "Defaults come from the plant type — for most people they're all you need.",
         "data": {
+          "crop_preset": "Crop",
           "soil_sensor": "Soil moisture sensor",
           "moisture_low": "Water below this moisture",
           "liters_per_plant": "Water per plant",
@@ -31,6 +35,7 @@
           "min_interval_days": "Minimum days between watering"
         },
         "data_description": {
+          "crop_preset": "Static holds one Kc all season (set in Advanced). Pick a crop to follow its growth-stage curve, or Custom to enter your own.",
           "soil_sensor": "A moisture sensor in this zone (%).",
           "moisture_low": "Water when the reading drops to this.",
           "liters_per_plant": "A deep soak for one plant, e.g. ~10 L for a hedge shrub.",
@@ -66,10 +71,35 @@
             }
           }
         }
+      },
+      "growth": {
+        "title": "Growth stage",
+        "description": "The crop coefficient follows the plant through the season — set when it was planted.",
+        "data": {
+          "planting_date": "Planting date",
+          "kc_climate_adjust": "Adjust for local climate",
+          "kc_ini": "Kc — initial",
+          "kc_mid": "Kc — mid-season",
+          "kc_end": "Kc — end of season",
+          "l_ini_days": "Initial stage length",
+          "l_dev_days": "Development stage length",
+          "l_mid_days": "Mid-season length",
+          "l_late_days": "Late-season length",
+          "plant_height_m": "Plant height"
+        },
+        "data_description": {
+          "planting_date": "When this crop was sown or transplanted; the growth stage is counted from here.",
+          "kc_climate_adjust": "Nudge the mid/late Kc using Open-Meteo wind and humidity (FAO-56). Uses the internet even with a sensor ET₀ source.",
+          "kc_mid": "Peak crop coefficient, at full canopy.",
+          "l_ini_days": "Days from planting to about 10% ground cover."
+        }
       }
     }
   },
   "options": {
+    "error": {
+      "crop_required": "Pick a crop, or Static to keep one Kc all season."
+    },
     "step": {
       "init": {
         "title": "Zone",
@@ -83,6 +113,7 @@
       "settings": {
         "title": "Zone settings",
         "data": {
+          "crop_preset": "Crop",
           "soil_sensor": "Soil moisture sensor",
           "moisture_low": "Water below this moisture",
           "liters_per_plant": "Water per plant",
@@ -109,6 +140,21 @@
               "rain_interception_mm": "Daily rain write-off"
             }
           }
+        }
+      },
+      "growth": {
+        "title": "Growth stage",
+        "data": {
+          "planting_date": "Planting date",
+          "kc_climate_adjust": "Adjust for local climate",
+          "kc_ini": "Kc — initial",
+          "kc_mid": "Kc — mid-season",
+          "kc_end": "Kc — end of season",
+          "l_ini_days": "Initial stage length",
+          "l_dev_days": "Development stage length",
+          "l_mid_days": "Mid-season length",
+          "l_late_days": "Late-season length",
+          "plant_height_m": "Plant height"
         }
       }
     }
@@ -142,6 +188,25 @@
         "auto": "Automatic (from your location)",
         "sensor": "Use an ET₀ sensor"
       }
+    },
+    "crop_preset": {
+      "options": {
+        "static": "Static (one flat value)",
+        "tomato": "Tomato",
+        "cucumber": "Cucumber",
+        "pepper": "Pepper",
+        "eggplant": "Eggplant",
+        "lettuce": "Lettuce & leafy greens",
+        "beans": "Bush beans",
+        "squash": "Squash & zucchini",
+        "onion": "Onion",
+        "carrot": "Carrot",
+        "potato": "Potato",
+        "cabbage": "Cabbage",
+        "broccoli": "Broccoli",
+        "herbs": "Herbs (approximate)",
+        "custom": "Custom"
+      }
     }
   },
   "entity": {
@@ -151,7 +216,9 @@
     "sensor": {
       "recommended_duration": { "name": "Recommended duration" },
       "required_water": { "name": "Required water" },
-      "soil_deficit": { "name": "Soil deficit" }
+      "soil_deficit": { "name": "Soil deficit" },
+      "crop_coefficient": { "name": "Current Kc" },
+      "days_since_planted": { "name": "Days since planted" }
     },
     "button": {
       "mark_watered": { "name": "Mark watered" },

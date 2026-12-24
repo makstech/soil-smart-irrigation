@@ -12,10 +12,16 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import UnitOfPrecipitationDepth, UnitOfTime, UnitOfVolume
+from homeassistant.const import (
+    EntityCategory,
+    UnitOfPrecipitationDepth,
+    UnitOfTime,
+    UnitOfVolume,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
+from .const import CROP_STATIC
 from .coordinator import SoilConfigEntry, SoilIrrigationCoordinator
 from .entity import SoilZoneEntity
 
@@ -56,7 +62,37 @@ DESCRIPTIONS: tuple[SoilSensorDescription, ...] = (
         icon="mdi:water-minus",
         value=lambda d: d.get("deficit_mm"),
     ),
+    SoilSensorDescription(
+        key="kc",
+        translation_key="crop_coefficient",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=2,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:sprout",
+        value=lambda d: d.get("kc"),
+    ),
+    SoilSensorDescription(
+        key="days_since_planted",
+        translation_key="days_since_planted",
+        native_unit_of_measurement=UnitOfTime.DAYS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=0,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        icon="mdi:calendar-clock",
+        value=lambda d: d.get("days_since_planted"),
+    ),
 )
+
+
+# Sensors that only make sense once a zone runs a growth-stage crop coefficient.
+_GROWTH_KEYS = {"kc", "days_since_planted"}
+
+
+def _applicable(
+    coordinator: SoilIrrigationCoordinator,
+) -> tuple[SoilSensorDescription, ...]:
+    growth = coordinator.crop != CROP_STATIC
+    return tuple(d for d in DESCRIPTIONS if growth or d.key not in _GROWTH_KEYS)
 
 
 async def async_setup_entry(
@@ -65,7 +101,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     coordinator = entry.runtime_data
-    async_add_entities(SoilSensor(coordinator, desc) for desc in DESCRIPTIONS)
+    async_add_entities(SoilSensor(coordinator, desc) for desc in _applicable(coordinator))
 
 
 class SoilSensor(SoilZoneEntity, SensorEntity):

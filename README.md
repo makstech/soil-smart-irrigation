@@ -26,6 +26,7 @@ Soil Smart Irrigation fills that gap:
 - Plant-type presets so you don't need to know a crop coefficient from a hole in the ground.
 - Three modes: **soil sensor**, **evapotranspiration**, or **hybrid**.
 - **Automatic ET₀ from [Open-Meteo](https://open-meteo.com/)** (free, no API key, uses your Home Assistant location) — or plug in your own ET₀ sensor.
+- **Growth-stage crop coefficient (optional)** — annual crops follow the FAO-56 Kc curve from a crop preset + planting date, so a seedling and a fruiting plant aren't watered alike.
 - Volume (litres per plant) or depth (mm) dosing, converted to a run time from your zone flow.
 - Rainfall-aware — skips after real rain, and counts only *effective* rain in the water balance (a per-zone effectiveness factor plus daily interception), so mulched, deep-rooted or drip zones aren't fooled by light showers that only wet the surface.
 - Minimum interval between waterings, so roots grow deep.
@@ -85,7 +86,15 @@ In ET or Hybrid mode the default ET₀ source is **Automatic**: once an hour the
 - **What's sent:** only your latitude and longitude.
 - **What comes back:** the finished FAO-56 Penman-Monteith ET₀, resolved hourly. All the meteorology — temperature, humidity, wind (standardised to 2 m), solar radiation — is computed on Open-Meteo's side, so there's nothing to wire up and no unit or wind-height gotchas.
 - **Offline:** the fetched series runs a couple of days ahead, so short outages keep advancing the deficit; after a restart it recovers recent missed hours within that ~2-day window.
-- **Prefer not to reach out?** Set the ET₀ source (under Advanced) to **Use an ET₀ sensor** and feed your own value; the integration then makes no external calls.
+- **Prefer not to reach out?** Set the ET₀ source (under Advanced) to **Use an ET₀ sensor** and feed your own value; the integration then makes no external calls, as long as **Adjust for local climate** is off.
+
+### Growth-stage crop coefficient (optional)
+
+Lawns, hedges and trees use a single crop coefficient (Kc) all year. Annual vegetables don't — a tomato needs about twice as much water when fruiting as when newly planted. For the **vegetables**, **flowers** and **custom** plant types, a **Crop** field at the top of the zone settings drives this: choose **Static** for a flat Kc, or pick a crop and its planting date and the Kc follows the FAO-56 four-stage curve (initial → development → mid-season → late) as the season progresses. Presets cover common vegetables; **Custom** lets you enter the three Kc values and four stage lengths yourself. After the last stage it holds at the end-of-season Kc.
+
+A growth-stage zone also gets **Current Kc** and **Days since planted** diagnostic sensors, so you can watch the coefficient ride the curve.
+
+**Adjust for local climate** nudges the mid- and late-season Kc for your wind and humidity (FAO-56 Eq. 62/65) using Open-Meteo. It starts on with automatic ET₀ and off with an ET₀ sensor, because it reaches the internet either way.
 
 ## Roadmap
 

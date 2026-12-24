@@ -83,6 +83,54 @@ PRESETS: dict[str, dict[str, float]] = {
     PLANT_CUSTOM: {"kc": DEFAULT_CROP_COEFFICIENT, "trigger": DEFAULT_ET_TRIGGER_MM, "interval": DEFAULT_MIN_INTERVAL_DAYS, "moisture_low": DEFAULT_MOISTURE_LOW, "moisture_target": DEFAULT_MOISTURE_TARGET, "rain_skip": DEFAULT_RAIN_SKIP_MM, "rain_eff": DEFAULT_RAIN_EFFECTIVENESS, "rain_intercept": DEFAULT_RAIN_INTERCEPTION_MM, "liters": 10, "mm": 15},
 }
 
+# Growth-stage Kc (FAO-56 single crop coefficient), an opt-in alternative to the
+# flat crop_coefficient — only offered for annuals (perennials keep a flat Kc).
+# The crop choice doubles as the on/off switch: CROP_STATIC uses the flat Kc.
+CONF_CROP_PRESET = "crop_preset"
+CONF_PLANTING_DATE = "planting_date"
+CONF_KC_CLIMATE_ADJUST = "kc_climate_adjust"
+CONF_KC_INI = "kc_ini"
+CONF_KC_MID = "kc_mid"
+CONF_KC_END = "kc_end"
+CONF_L_INI = "l_ini_days"
+CONF_L_DEV = "l_dev_days"
+CONF_L_MID = "l_mid_days"
+CONF_L_LATE = "l_late_days"
+CONF_PLANT_HEIGHT_M = "plant_height_m"
+
+GROWTH_PLANTS = [PLANT_VEGETABLES, PLANT_FLOWERS, PLANT_CUSTOM]
+
+CROP_STATIC = "static"
+CROP_CUSTOM = "custom"
+# FAO-56 Table 11 (stage lengths, days) + Table 12 (Kc, mid-season height in m),
+# temperate/Mediterranean planting rows. kc = (ini, mid, end); l = (ini, dev,
+# mid, late). "herbs" is not an FAO-56 crop — it borrows the small-vegetable group.
+CROP_KC_TABLE: dict[str, dict] = {
+    "tomato": {"kc": (0.60, 1.15, 0.80), "l": (30, 40, 45, 30), "h": 0.6},
+    "cucumber": {"kc": (0.60, 1.00, 0.75), "l": (20, 30, 40, 15), "h": 0.3},
+    "pepper": {"kc": (0.60, 1.05, 0.90), "l": (30, 35, 40, 20), "h": 0.7},
+    "eggplant": {"kc": (0.60, 1.05, 0.90), "l": (30, 45, 40, 25), "h": 0.8},
+    "lettuce": {"kc": (0.70, 1.00, 0.95), "l": (20, 30, 15, 10), "h": 0.3},
+    "beans": {"kc": (0.50, 1.05, 0.90), "l": (20, 30, 30, 10), "h": 0.4},
+    "squash": {"kc": (0.50, 0.95, 0.75), "l": (20, 30, 25, 15), "h": 0.3},
+    "onion": {"kc": (0.70, 1.05, 0.75), "l": (15, 25, 70, 40), "h": 0.4},
+    "carrot": {"kc": (0.70, 1.05, 0.95), "l": (30, 40, 60, 20), "h": 0.3},
+    "potato": {"kc": (0.50, 1.15, 0.75), "l": (30, 35, 50, 30), "h": 0.6},
+    "cabbage": {"kc": (0.70, 1.05, 0.95), "l": (40, 60, 50, 15), "h": 0.4},
+    "broccoli": {"kc": (0.70, 1.05, 0.95), "l": (35, 45, 40, 15), "h": 0.3},
+    "herbs": {"kc": (0.50, 1.00, 0.90), "l": (15, 25, 25, 10), "h": 0.4},
+}
+CROP_PRESETS = [CROP_STATIC, *CROP_KC_TABLE, CROP_CUSTOM]
+
+DEFAULT_KC_INI = 0.50
+DEFAULT_KC_MID = 1.00
+DEFAULT_KC_END = 0.85
+DEFAULT_L_INI = 20
+DEFAULT_L_DEV = 30
+DEFAULT_L_MID = 40
+DEFAULT_L_LATE = 15
+DEFAULT_PLANT_HEIGHT_M = 0.4
+
 # Sprinkler (depth) loses more to wind/evaporation than drip (volume). Percent.
 EFFICIENCY_VOLUME = 90.0
 EFFICIENCY_DEPTH = 72.0

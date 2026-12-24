@@ -1,13 +1,17 @@
 """Water-need calculation."""
 
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import pytest
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.soil_smart_irrigation.const import DOMAIN, OPEN_METEO_URL
-from custom_components.soil_smart_irrigation.coordinator import SoilIrrigationCoordinator
+from custom_components.soil_smart_irrigation.coordinator import (
+    SoilIrrigationCoordinator,
+    growth_stage_kc,
+)
 
 
 def _coord(hass, **data):
@@ -100,7 +104,7 @@ async def test_et_accrual_uses_hourly_integral(hass):
     now = dt_util.utcnow()
     top = now.replace(minute=0, second=0, microsecond=0)
     c._et0_series = {top - timedelta(hours=i): 0.6 for i in range(-1, 5)}  # 0.6 mm/h band
-    c._et0_series_at = now  # fresh -> no network fetch
+    c._open_meteo_at = now  # fresh -> no network fetch
     c._last_calc = now - timedelta(hours=1)
     c._deficit_mm = 0
     await c._async_update_data()  # ~1 h * 0.6 mm/h * kc 0.5
@@ -118,7 +122,7 @@ async def test_fetch_hourly_shifts_to_preceding_hour(hass, aioclient_mock):
             },
         },
     )
-    series = await _coord(hass)._fetch_open_meteo_hourly()
+    series, _rh, _wind = await _coord(hass)._fetch_open_meteo()
     assert series[_hour(9)] == 0.2  # the 10:00 value covers [09:00, 10:00]
     assert series[_hour(10)] == 0.4
 
@@ -134,3 +138,73 @@ async def test_last_calc_holds_when_et0_uncovered(hass, aioclient_mock):
     await c._async_update_data()  # fetch empty -> uncovered
     assert c._last_calc == anchor  # clock held so the gap recovers on the next fetch
     assert c._deficit_mm == 0
+
+    c._et0_series = {anchor - timedelta(hours=1): 0.5}  # ran out during an outage
+    await c._async_update_data()
+    assert c._last_calc == anchor
+
+
+@pytest.mark.parametrize("clear", ["async_mark_watered", "async_reset_deficit"])
+async def test_clearing_the_deficit_drops_pending_et0(hass, clear):
+    c = _coord(hass)
+    c._last_calc = anchor = dt_util.utcnow() - timedelta(hours=3)
+    with patch.object(c, "async_request_refresh"):
+        await getattr(c, clear)()
+    assert c._last_calc > anchor
+
+
+async def test_failed_fetch_tried_once_per_update(hass, aioclient_mock):
+    aioclient_mock.get(OPEN_METEO_URL, exc=TimeoutError)
+    c = _coord(
+        hass, mode="et", crop_preset="tomato", planting_date="2026-05-01", kc_climate_adjust=True
+    )
+    await c._async_update_data()
+    assert aioclient_mock.call_count == 1
+
+
+def test_growth_stage_kc_curve():
+    args = (10, 10, 10, 10, 0.5, 1.2, 0.7)  # L=10 each; Kc 0.5 -> 1.2 -> 0.7
+    assert growth_stage_kc(0, *args) == 0.5  # clamped to day 1
+    assert growth_stage_kc(10, *args) == 0.5  # end of initial (flat)
+    assert growth_stage_kc(15, *args) == pytest.approx(0.85)  # development ramp
+    assert growth_stage_kc(20, *args) == pytest.approx(1.2)  # end of development
+    assert growth_stage_kc(25, *args) == 1.2  # mid-season (flat)
+    assert growth_stage_kc(35, *args) == pytest.approx(0.95)  # late-season ramp
+    assert growth_stage_kc(40, *args) == pytest.approx(0.7)  # end of season
+    assert growth_stage_kc(99, *args) == 0.7  # past harvest -> held at Kc_end
+
+
+async def test_current_kc_static(hass):
+    c = _coord(hass, crop_preset="static", crop_coefficient=0.7)
+    assert await c._current_kc(dt_util.utcnow()) == pytest.approx(0.7)
+
+
+async def test_current_kc_growth_stage(hass):
+    now = dt_util.utcnow()
+    planted = (dt_util.as_local(now).date() - timedelta(days=4)).isoformat()  # day 5
+    c = _coord(hass, crop_preset="tomato", planting_date=planted)
+    assert await c._current_kc(now) == pytest.approx(0.6)  # tomato Kc_ini, initial stage
+
+
+async def test_climate_inputs(hass):
+    c = _coord(hass)
+    now = dt_util.utcnow()
+    c._open_meteo_at = now  # fresh -> no network fetch
+    days = {_hour(0): (30, 80), _hour(0) + timedelta(days=1): (50, 90)}
+    c._rh_series = {d + timedelta(hours=h): rh for d, rhs in days.items() for h, rh in enumerate(rhs)}
+    c._wind_series = {now - timedelta(hours=i): 3.0 for i in range(4)}
+    rhmin, u2 = await c._async_climate_inputs(now)
+    assert rhmin == 40  # mean of the daily lows, not the lowest hour
+    assert u2 == pytest.approx(3.0 * 0.748)  # 10 m -> 2 m
+
+
+async def test_climate_adjust_keeps_kc_nonnegative(hass):
+    now = dt_util.utcnow()
+    planted = (dt_util.as_local(now).date() - timedelta(days=60)).isoformat()  # mid-season
+    c = _coord(
+        hass, crop_preset="custom", planting_date=planted, kc_mid=0, kc_climate_adjust=True
+    )
+    c._open_meteo_at = now  # fresh -> no network fetch
+    c._rh_series = {now: 80.0}
+    c._wind_series = {now: 1.0}
+    assert await c._current_kc(now) == 0
